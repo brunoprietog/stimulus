@@ -198,19 +198,55 @@ export default class ApplicationTests extends ApplicationTestCase {
   "test Application#getControllerForElementAndIdentifier logs debug activity when controller not found"() {
     this.application.load(this.definitions)
 
-    const logCalls: { identifier: string; functionName: string; detail: { element?: Element } }[] = []
-    this.application.logDebugActivity = (identifier, functionName, detail = {}) => {
-      logCalls.push({ identifier, functionName, detail })
+    const groups: string[] = []
+    const details: { element?: Element }[] = []
+    this.application.logger = {
+      ...console,
+      groupCollapsed: (title: string) => groups.push(title),
+      log: (_message: string, detail: { element?: Element }) => details.push(detail),
+      groupEnd: () => {},
     }
 
-    const element = this.fixtureElement.querySelector("[data-controller='a']")!
-    const result = this.application.getControllerForElementAndIdentifier(element, "nonexistent")
+    const element = this.findElement('[data-controller="a"]')
 
-    this.assert.equal(result, null)
-    this.assert.equal(logCalls.length, 1)
-    this.assert.equal(logCalls[0].identifier, "nonexistent")
-    this.assert.equal(logCalls[0].functionName, "controller not found")
-    this.assert.equal(logCalls[0].detail.element, element)
+    this.assert.strictEqual(this.application.getControllerForElementAndIdentifier(element, "nonexistent"), null)
+    this.assert.deepEqual(groups, [])
+
+    this.application.debug = true
+    this.assert.ok(this.application.getControllerForElementAndIdentifier(element, "a") instanceof AController)
+    this.assert.strictEqual(this.application.getControllerForElementAndIdentifier(element, "nonexistent"), null)
+    this.assert.deepEqual(groups, ["nonexistent #controller not found"])
+    this.assert.strictEqual(details[0].element, element)
+  }
+
+  async "test a controller lookup is quiet while its registration is pending"() {
+    await this.renderFixture(`
+      <div data-controller="host" data-host-late-outlet=".candidate"></div>
+      <div class="candidate"></div>
+      <div class="candidate" data-controller="other late" id="late-outlet"></div>
+    `)
+    const groups: string[] = []
+    this.application.logger = {
+      ...console,
+      groupCollapsed: (title: string) => groups.push(title),
+      log: () => {},
+      groupEnd: () => {},
+    }
+    this.application.debug = true
+    this.application.register(
+      "host",
+      class extends LogController {
+        static outlets = ["late"]
+      }
+    )
+
+    const element = this.findElement("#late-outlet")
+    this.assert.strictEqual(this.application.getControllerForElementAndIdentifier(element, "late"), null)
+    this.assert.notOk(groups.some((title) => title.includes("controller not found")))
+
+    this.application.register("late", AController)
+    this.assert.ok(this.application.getControllerForElementAndIdentifier(element, "late") instanceof AController)
+    this.assert.notOk(groups.some((title) => title.includes("controller not found")))
   }
 
   get controllers() {

@@ -6,6 +6,7 @@ import { Logger } from "./logger"
 import { Router } from "./router"
 import { Schema, defaultSchema } from "./schema"
 import { ActionDescriptorFilter, ActionDescriptorFilters, defaultActionDescriptorFilters } from "./action_descriptor"
+import { tokenize } from "./string_helpers"
 
 export class Application implements ErrorHandler {
   readonly element: Element
@@ -82,7 +83,13 @@ export class Application implements ErrorHandler {
     const context = this.router.getContextForElementAndIdentifier(element, identifier)
     if (context) return context.controller
 
-    this.logDebugActivity(identifier, "controller not found", { element })
+    // A controller declared on the element may still be waiting for registration or connection.
+    if (this.debug) {
+      const identifiers = Element.prototype.getAttribute.call(element, this.schema.controllerAttribute) || ""
+      if (!tokenize(identifiers).includes(identifier)) {
+        this.logDebugActivity(identifier, "controller not found", { element })
+      }
+    }
     return null
   }
 
