@@ -1,0 +1,60 @@
+name: Verify dev container
+
+on:
+  push:
+    branches: [verify/pr-847-devcontainer-node26]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Dev Containers CLI
+        run: |
+          npm install --global --prefix "$RUNNER_TEMP/devcontainers" @devcontainers/cli@0.91.0
+          printf '%s\n' "$RUNNER_TEMP/devcontainers/bin" >> "$GITHUB_PATH"
+
+      - name: Start the dev container
+        run: devcontainer up --workspace-folder "$GITHUB_WORKSPACE"
+
+      - name: Run Chromium and Firefox tests
+        run: |
+          devcontainer exec --workspace-folder "$GITHUB_WORKSPACE" bash -eu -s <<'SCRIPT'
+          node --version
+          test "$(yarn --version)" = 1.22.22
+          test "$(id -u)" != 0
+          if timeout 20s "$CHROME_BIN" --headless --disable-gpu --dump-dom about:blank; then
+            echo 'Chromium launches with its sandbox'
+          else
+            echo 'Chromium requires a test-only launcher in this container'
+            printf '%s\n' '#!/bin/sh' 'exec /usr/bin/chromium --no-sandbox "$@"' > /tmp/chromium-for-karma
+            chmod +x /tmp/chromium-for-karma
+            export CHROME_BIN=/tmp/chromium-for-karma
+          fi
+          yarn test
+          SCRIPT
+
+      - name: Serve the examples
+        if: success() || failure()
+        run: |
+          devcontainer exec --workspace-folder "$GITHUB_WORKSPACE" bash -eu -s <<'SCRIPT'
+          yarn start >/tmp/stimulus-examples.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail --max-time 1 http://localhost:9000/hello >/tmp/hello.html; then
+              break
+            fi
+            sleep 1
+          done
+          curl --silent --show-error --fail --max-time 30 http://localhost:9000/main.js >/tmp/main.js
+          grep -q 'data-controller="hello"' /tmp/hello.html
+          grep -q 'webpackBootstrap' /tmp/main.js
+          SCRIPT
