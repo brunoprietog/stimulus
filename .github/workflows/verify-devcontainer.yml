@@ -30,14 +30,9 @@ jobs:
           node --version
           test "$(yarn --version)" = 1.22.22
           test "$(id -u)" != 0
-          if timeout 20s "$CHROME_BIN" --headless --disable-gpu --dump-dom about:blank; then
-            echo 'Chromium launches with its sandbox'
-          else
-            echo 'Chromium requires a test-only launcher in this container'
-            printf '%s\n' '#!/bin/sh' 'exec /usr/bin/chromium --no-sandbox "$@"' > /tmp/chromium-for-karma
-            chmod +x /tmp/chromium-for-karma
-            export CHROME_BIN=/tmp/chromium-for-karma
-          fi
+          test "$CHROME_BIN" = /usr/local/bin/chromium-for-karma
+          test -x "$CHROME_BIN"
+          test "$FIREFOX_BIN" = /usr/bin/firefox-esr
           yarn test
           SCRIPT
 
