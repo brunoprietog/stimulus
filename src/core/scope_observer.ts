@@ -4,9 +4,12 @@ import { Scope } from "./scope"
 import { tokenize } from "./string_helpers"
 import { Token, ValueListObserver, ValueListObserverDelegate } from "../mutation-observers"
 
+export const connectObservedScope = Symbol()
+
 export interface ScopeObserverDelegate extends ErrorHandler {
   createScopeForElementAndIdentifier(element: Element, identifier: string): Scope
   scopeConnected(scope: Scope): void
+  [connectObservedScope](scope: Scope): void
   scopeDisconnected(scope: Scope): void
 }
 
@@ -18,6 +21,7 @@ export class ScopeObserver implements ValueListObserverDelegate<Scope> {
   private scopesByIdentifierByElement: WeakMap<Element, Map<string, Scope>>
   private scopeReferenceCounts: WeakMap<Scope, number>
   private readonly scopesPendingObservation = new Set<Scope>()
+  private starting = false
 
   constructor(element: Element, schema: Schema, delegate: ScopeObserverDelegate) {
     this.element = element
@@ -29,7 +33,12 @@ export class ScopeObserver implements ValueListObserverDelegate<Scope> {
   }
 
   start() {
-    this.valueListObserver.start()
+    this.starting = true
+    try {
+      this.valueListObserver.start()
+    } finally {
+      this.starting = false
+    }
   }
 
   stop() {
@@ -73,7 +82,8 @@ export class ScopeObserver implements ValueListObserverDelegate<Scope> {
     const referenceCount = (this.scopeReferenceCounts.get(value) || 0) + 1
     this.scopeReferenceCounts.set(value, referenceCount)
     if (referenceCount == 1) {
-      this.delegate.scopeConnected(value)
+      if (this.starting) this.delegate.scopeConnected(value)
+      else this.delegate[connectObservedScope](value)
     }
   }
 

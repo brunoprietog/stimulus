@@ -1,16 +1,16 @@
 import { Application } from "./application"
 import { BindingObserver } from "./binding_observer"
 import { Controller } from "./controller"
-import { Dispatcher } from "./dispatcher"
+import { Dispatcher, withConnectionActions } from "./dispatcher"
 import { ErrorHandler, promiseForResult } from "./error_handler"
 import { Module } from "./module"
 import { Schema } from "./schema"
 import { Scope } from "./scope"
+import { connectObservedScope } from "./scope_observer"
 import { ValueObserver } from "./value_observer"
 import { TargetObserver, TargetObserverDelegate } from "./target_observer"
 import { OutletObserver, OutletObserverDelegate } from "./outlet_observer"
 import { namespaceCamelize } from "./string_helpers"
-import { prepareElement } from "../mutation-observers/prepare_element"
 
 export class Context implements ErrorHandler, TargetObserverDelegate, OutletObserverDelegate {
   readonly module: Module
@@ -40,13 +40,23 @@ export class Context implements ErrorHandler, TargetObserverDelegate, OutletObse
   }
 
   connect() {
+    this.connectController(false)
+  }
+
+  [connectObservedScope]() {
+    this.connectController(true)
+  }
+
+  private connectController(observed: boolean) {
     this.bindingObserver.start()
     this.valueObserver.start()
     this.targetObserver.start()
     this.outletObserver.start()
 
     try {
-      const result = this.controller.connect()
+      const result = observed
+        ? this.dispatcher[withConnectionActions](this.element, () => this.controller.connect())
+        : this.controller.connect()
       promiseForResult(result)?.catch((error) => this.handleError(error, "connecting controller"))
       this.logDebugActivity("connect")
     } catch (error: any) {
@@ -56,10 +66,6 @@ export class Context implements ErrorHandler, TargetObserverDelegate, OutletObse
 
   refresh() {
     this.outletObserver.refresh()
-  }
-
-  [prepareElement](element: Element) {
-    this.bindingObserver[prepareElement](element)
   }
 
   disconnect() {

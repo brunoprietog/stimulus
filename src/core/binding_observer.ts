@@ -1,17 +1,13 @@
 import { Action } from "./action"
 import { Binding } from "./binding"
 import { Context } from "./context"
-import { prepareBinding, releasePreparedBinding } from "./dispatcher"
 import { ErrorHandler } from "./error_handler"
 import { Schema } from "./schema"
 import { Token, ValueListObserver, ValueListObserverDelegate } from "../mutation-observers"
-import { prepareElement } from "../mutation-observers/prepare_element"
 
 export interface BindingObserverDelegate extends ErrorHandler {
   bindingConnected(binding: Binding): void
   bindingDisconnected(binding: Binding, clearEventListeners?: boolean): void
-  [prepareBinding](binding: Binding): void
-  [releasePreparedBinding](binding: Binding): void
 }
 
 export class BindingObserver implements ValueListObserverDelegate<Action> {
@@ -41,19 +37,6 @@ export class BindingObserver implements ValueListObserverDelegate<Action> {
     }
   }
 
-  [prepareElement](element: Element) {
-    // Global listeners can be shared by other elements. Native once listeners can be consumed even if a
-    // controller added during initialization changes which scope owns the action.
-    if (typeof element.addEventListener != "function" || typeof element.removeEventListener != "function") return
-
-    this.valueListObserver?.[prepareElement](
-      element,
-      (action) => action.eventTarget === element && !action.eventOptions.once,
-      (action) => this.connectAction(action, true),
-      (action) => this.disconnectAction(action, true)
-    )
-  }
-
   get element() {
     return this.context.element
   }
@@ -74,14 +57,13 @@ export class BindingObserver implements ValueListObserverDelegate<Action> {
     return Array.from(this.bindingsByAction.values())
   }
 
-  private connectAction(action: Action, prepared = false) {
+  private connectAction(action: Action) {
     const binding = new Binding(this.context, action)
     this.bindingsByAction.set(action, binding)
-    if (prepared) this.delegate[prepareBinding](binding)
-    else this.delegate.bindingConnected(binding)
+    this.delegate.bindingConnected(binding)
   }
 
-  private disconnectAction(action: Action, prepared = false) {
+  private disconnectAction(action: Action) {
     const binding = this.bindingsByAction.get(action)
     if (binding) {
       this.bindingsByAction.delete(action)
@@ -90,8 +72,7 @@ export class BindingObserver implements ValueListObserverDelegate<Action> {
       // preserves { once: true } firing history across action attribute
       // updates, but caching listeners for removed elements would retain the
       // element (and everything it references) for the application's lifetime.
-      if (prepared) this.delegate[releasePreparedBinding](binding)
-      else this.delegate.bindingDisconnected(binding, !action.element.isConnected)
+      this.delegate.bindingDisconnected(binding, !action.element.isConnected)
     }
   }
 
