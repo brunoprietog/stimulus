@@ -112,9 +112,9 @@ window.Stimulus = Application.start(document.documentElement, customSchema);
 
 ## Error handling
 
-All calls from Stimulus to your application's code are wrapped in a `try ... catch` block.
+Stimulus reports errors from controller actions, `initialize()`, `connect()`, `disconnect()`, and value, target, and outlet callbacks. This includes rejections from promises these methods return. Stimulus continues processing actions and callbacks while those promises are pending.
 
-If your code throws an error, it will be caught by Stimulus and logged to the browser console, including extra detail such as the controller name and event or lifecycle function being called. If you use an error tracking system that defines `window.onerror`, Stimulus will also pass the error on to it.
+By default, Stimulus logs these errors to the browser console with details such as the controller name and the action or callback that failed. If you use an error tracking system that defines `window.onerror`, Stimulus will also pass the error on to it.
 
 You can override how Stimulus handles errors by defining `Application#handleError`:
 
@@ -132,6 +132,8 @@ Stimulus.handleError = (error, message, detail) => {
 ## Debugging
 
 If you've assigned your Stimulus application to `window.Stimulus`, you can turn on [debugging mode](https://github.com/hotwired/stimulus/pull/354) from the console with `Stimulus.debug = true`. You can also set this flag when you're configuring your application instance in the source code.
+
+While debugging is enabled, Stimulus logs `controller not registered yet` the first time it finds a `data-controller` identifier with no registered definition. The controller can still be registered and connected later.
 
 
 ## Browser Support
