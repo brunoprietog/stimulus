@@ -10,6 +10,7 @@ import { ValueObserver } from "./value_observer"
 import { TargetObserver, TargetObserverDelegate } from "./target_observer"
 import { OutletObserver, OutletObserverDelegate } from "./outlet_observer"
 import { namespaceCamelize } from "./string_helpers"
+import { prepareElement } from "../mutation-observers/prepare_element"
 
 export class Context implements ErrorHandler, TargetObserverDelegate, OutletObserverDelegate {
   readonly module: Module
@@ -57,8 +58,8 @@ export class Context implements ErrorHandler, TargetObserverDelegate, OutletObse
     this.outletObserver.refresh()
   }
 
-  processPendingActionMutations() {
-    this.bindingObserver.processPendingMutations()
+  [prepareElement](element: Element) {
+    this.bindingObserver[prepareElement](element)
   }
 
   disconnect() {

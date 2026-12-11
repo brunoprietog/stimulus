@@ -4,10 +4,14 @@ import { BindingObserverDelegate } from "./binding_observer"
 import { EventListener } from "./event_listener"
 import { nativeActionDescriptors } from "./action_descriptor"
 
+export const prepareBinding = Symbol()
+export const releasePreparedBinding = Symbol()
+
 export class Dispatcher implements BindingObserverDelegate {
   readonly application: Application
   private eventListenerMaps: Map<EventTarget, Map<string, EventListener>>
   private started: boolean
+  private preparedEventListeners?: WeakSet<EventListener>
 
   constructor(application: Application) {
     this.application = application
@@ -39,12 +43,32 @@ export class Dispatcher implements BindingObserverDelegate {
   // Binding observer delegate
 
   bindingConnected(binding: Binding) {
-    this.fetchEventListenerForBinding(binding).bindingConnected(binding)
+    const listener = this.fetchEventListenerForBinding(binding)
+    if (this.preparedEventListeners?.delete(listener) && this.started) {
+      // The first observed binding determines the listener's ordinary registration order.
+      listener.disconnect()
+      listener.connect()
+    }
+    listener.bindingConnected(binding)
   }
 
   bindingDisconnected(binding: Binding, clearEventListeners = false) {
     this.fetchEventListenerForBinding(binding).bindingDisconnected(binding)
     if (clearEventListeners) this.clearEventListenersForBinding(binding)
+  }
+
+  [prepareBinding](binding: Binding) {
+    this.fetchEventListenerForBinding(binding, true).bindingConnected(binding)
+  }
+
+  [releasePreparedBinding](binding: Binding) {
+    const { eventTarget, eventName, eventOptions } = binding
+    const listener = this.eventListenerMaps.get(eventTarget)?.get(this.cacheKey(eventName, eventOptions))
+    if (listener) {
+      listener.bindingDisconnected(binding)
+      // Only remove a native listener that was installed for preparation and never used by an observed action.
+      if (this.preparedEventListeners?.has(listener)) this.clearEventListenersForBinding(binding, listener)
+    }
   }
 
   // Error handling
@@ -53,8 +77,7 @@ export class Dispatcher implements BindingObserverDelegate {
     this.application.handleError(error, `Error ${message}`, detail)
   }
 
-  private clearEventListenersForBinding(binding: Binding) {
-    const eventListener = this.fetchEventListenerForBinding(binding)
+  private clearEventListenersForBinding(binding: Binding, eventListener = this.fetchEventListenerForBinding(binding)) {
     if (!eventListener.hasBindings()) {
       eventListener.disconnect()
       this.removeMappedEventListenerFor(binding)
@@ -70,15 +93,16 @@ export class Dispatcher implements BindingObserverDelegate {
     if (eventListenerMap.size == 0) this.eventListenerMaps.delete(eventTarget)
   }
 
-  private fetchEventListenerForBinding(binding: Binding): EventListener {
+  private fetchEventListenerForBinding(binding: Binding, prepared = false): EventListener {
     const { eventTarget, eventName, eventOptions } = binding
-    return this.fetchEventListener(eventTarget, eventName, eventOptions)
+    return this.fetchEventListener(eventTarget, eventName, eventOptions, prepared)
   }
 
   private fetchEventListener(
     eventTarget: EventTarget,
     eventName: string,
-    eventOptions: AddEventListenerOptions
+    eventOptions: AddEventListenerOptions,
+    prepared: boolean
   ): EventListener {
     const eventListenerMap = this.fetchEventListenerMapForEventTarget(eventTarget)
     const cacheKey = this.cacheKey(eventName, eventOptions)
@@ -86,6 +110,10 @@ export class Dispatcher implements BindingObserverDelegate {
     if (!eventListener) {
       eventListener = this.createEventListener(eventTarget, eventName, eventOptions)
       eventListenerMap.set(cacheKey, eventListener)
+      if (prepared) {
+        this.preparedEventListeners ??= new WeakSet()
+        this.preparedEventListeners.add(eventListener)
+      }
     }
     return eventListener
   }

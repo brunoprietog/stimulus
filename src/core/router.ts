@@ -5,7 +5,6 @@ import { Module } from "./module"
 import { Multimap } from "../multimap"
 import { Scope } from "./scope"
 import { ScopeObserver, ScopeObserverDelegate } from "./scope_observer"
-import { tokenize } from "./string_helpers"
 
 export class Router implements ScopeObserverDelegate {
   readonly application: Application
@@ -102,7 +101,7 @@ export class Router implements ScopeObserverDelegate {
     this.scopesByIdentifier.add(scope.identifier, scope)
     const module = this.modulesByIdentifier.get(scope.identifier)
     if (module) {
-      this.connectContextForScope(module, scope)
+      module.connectContextForScope(scope)
     }
   }
 
@@ -119,36 +118,12 @@ export class Router implements ScopeObserverDelegate {
   private connectModule(module: Module) {
     this.modulesByIdentifier.set(module.identifier, module)
     const scopes = this.scopesByIdentifier.getValuesForKey(module.identifier)
-    scopes.forEach((scope) => this.connectContextForScope(module, scope))
+    scopes.forEach((scope) => module.connectContextForScope(scope))
   }
 
   private disconnectModule(module: Module) {
     this.modulesByIdentifier.delete(module.identifier)
     const scopes = this.scopesByIdentifier.getValuesForKey(module.identifier)
     scopes.forEach((scope) => module.disconnectContextForScope(scope))
-  }
-
-  // Contexts
-
-  private connectContextForScope(module: Module, scope: Scope) {
-    this.processPendingActionMutationsForElement(scope.element)
-    module.connectContextForScope(scope)
-  }
-
-  // A controller can connect before the controllers on its element and its ancestors have observed recent changes to
-  // the actions in their scope, since mutation observers are notified in the order they were created and the router's
-  // comes first. Process those changes beforehand so that events the new controller dispatches while it initializes
-  // and connects reach their actions.
-  private processPendingActionMutationsForElement(element: Element) {
-    const selector = `[${this.controllerAttribute}]`
-    let controllerElement = element.closest(selector)
-
-    while (controllerElement) {
-      for (const identifier of tokenize(controllerElement.getAttribute(this.controllerAttribute) || "")) {
-        this.getContextForElementAndIdentifier(controllerElement, identifier)?.processPendingActionMutations()
-      }
-
-      controllerElement = controllerElement.parentElement && controllerElement.parentElement.closest(selector)
-    }
   }
 }
