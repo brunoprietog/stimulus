@@ -133,6 +133,8 @@ Stimulus.handleError = (error, message, detail) => {
 
 If you've assigned your Stimulus application to `window.Stimulus`, you can turn on [debugging mode](https://github.com/hotwired/stimulus/pull/354) from the console with `Stimulus.debug = true`. You can also set this flag when you're configuring your application instance in the source code.
 
+While debugging is enabled, Stimulus logs `controller not registered yet` the first time it finds a `data-controller` identifier with no registered definition. The controller can still be registered and connected later.
+
 
 ## Browser Support
 
