@@ -1,7 +1,7 @@
 import { Application } from "./application"
 import { ClassPropertiesBlessing } from "./class_properties"
 import { Constructor } from "./constructor"
-import { Context } from "./context"
+import { Context, dispatchDuringConnection } from "./context"
 import { OutletPropertiesBlessing } from "./outlet_properties"
 import { TargetPropertiesBlessing } from "./target_properties"
 import { ValuePropertiesBlessing, ValueDefinitionMap } from "./value_properties"
@@ -97,7 +97,7 @@ export class Controller<ElementType extends Element = Element> {
   ) {
     const type = prefix ? `${prefix}:${eventName}` : eventName
     const event = new CustomEvent(type, { detail, bubbles, cancelable })
-    target.dispatchEvent(event)
+    this.context[dispatchDuringConnection](target, event)
     return event
   }
 }

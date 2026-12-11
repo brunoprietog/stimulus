@@ -1,5 +1,4 @@
 import { Token, TokenListObserver, TokenListObserverDelegate } from "./token_list_observer"
-import { prepareElement } from "./prepare_element"
 
 export interface ValueListObserverDelegate<T> {
   parseValueForToken(token: Token): T | undefined
@@ -41,29 +40,6 @@ export class ValueListObserver<T> implements TokenListObserverDelegate {
     this.tokenListObserver.refresh()
   }
 
-  [prepareElement](
-    element: Element,
-    include: (value: T) => boolean,
-    match: (value: T) => void,
-    release: (value: T) => void
-  ) {
-    this.tokenListObserver[prepareElement](
-      element,
-      (token) => {
-        const { value } = this.fetchParseResultForToken(token)
-        return value != null && include(value)
-      },
-      (token) => {
-        const value = this.recordValueForToken(token)
-        if (value) match(value)
-      },
-      (token) => {
-        const value = this.removeValueForToken(token)
-        if (value) release(value)
-      }
-    )
-  }
-
   get element(): Element {
     return this.tokenListObserver.element
   }
@@ -73,25 +49,21 @@ export class ValueListObserver<T> implements TokenListObserverDelegate {
   }
 
   tokenMatched(token: Token) {
-    const value = this.recordValueForToken(token)
-    if (value) this.delegate.elementMatchedValue(token.element, value)
+    const { element } = token
+    const { value } = this.fetchParseResultForToken(token)
+    if (value) {
+      this.fetchValuesByTokenForElement(element).set(token, value)
+      this.delegate.elementMatchedValue(element, value)
+    }
   }
 
   tokenUnmatched(token: Token) {
-    const value = this.removeValueForToken(token)
-    if (value) this.delegate.elementUnmatchedValue(token.element, value)
-  }
-
-  private recordValueForToken(token: Token) {
+    const { element } = token
     const { value } = this.fetchParseResultForToken(token)
-    if (value) this.fetchValuesByTokenForElement(token.element).set(token, value)
-    return value
-  }
-
-  private removeValueForToken(token: Token) {
-    const { value } = this.fetchParseResultForToken(token)
-    if (value) this.fetchValuesByTokenForElement(token.element).delete(token)
-    return value
+    if (value) {
+      this.fetchValuesByTokenForElement(element).delete(token)
+      this.delegate.elementUnmatchedValue(element, value)
+    }
   }
 
   private fetchParseResultForToken(token: Token) {

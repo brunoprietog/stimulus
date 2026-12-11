@@ -1,16 +1,18 @@
 import { Application } from "./application"
 import { BindingObserver } from "./binding_observer"
 import { Controller } from "./controller"
-import { Dispatcher } from "./dispatcher"
+import { Dispatcher, dispatchWithPendingActions } from "./dispatcher"
 import { ErrorHandler, promiseForResult } from "./error_handler"
 import { Module } from "./module"
 import { Schema } from "./schema"
 import { Scope } from "./scope"
+import { connectObservedScope } from "./scope_observer"
 import { ValueObserver } from "./value_observer"
 import { TargetObserver, TargetObserverDelegate } from "./target_observer"
 import { OutletObserver, OutletObserverDelegate } from "./outlet_observer"
 import { namespaceCamelize } from "./string_helpers"
-import { prepareElement } from "../mutation-observers/prepare_element"
+
+export const dispatchDuringConnection = Symbol()
 
 export class Context implements ErrorHandler, TargetObserverDelegate, OutletObserverDelegate {
   readonly module: Module
@@ -20,6 +22,7 @@ export class Context implements ErrorHandler, TargetObserverDelegate, OutletObse
   private valueObserver: ValueObserver
   private targetObserver: TargetObserver
   private outletObserver: OutletObserver
+  private connectingObservedScope = false
 
   constructor(module: Module, scope: Scope) {
     this.module = module
@@ -40,13 +43,21 @@ export class Context implements ErrorHandler, TargetObserverDelegate, OutletObse
   }
 
   connect() {
+    this.connectController(false)
+  }
+
+  [connectObservedScope]() {
+    this.connectController(true)
+  }
+
+  private connectController(observed: boolean) {
     this.bindingObserver.start()
     this.valueObserver.start()
     this.targetObserver.start()
     this.outletObserver.start()
 
     try {
-      const result = this.controller.connect()
+      const result = this.invokeConnect(observed)
       promiseForResult(result)?.catch((error) => this.handleError(error, "connecting controller"))
       this.logDebugActivity("connect")
     } catch (error: any) {
@@ -54,12 +65,26 @@ export class Context implements ErrorHandler, TargetObserverDelegate, OutletObse
     }
   }
 
-  refresh() {
-    this.outletObserver.refresh()
+  private invokeConnect(observed: boolean) {
+    const previous = this.connectingObservedScope
+    this.connectingObservedScope = observed
+    try {
+      return this.controller.connect()
+    } finally {
+      this.connectingObservedScope = previous
+    }
   }
 
-  [prepareElement](element: Element) {
-    this.bindingObserver[prepareElement](element)
+  [dispatchDuringConnection](target: EventTarget, event: Event) {
+    if (this.connectingObservedScope && target === this.element) {
+      this.dispatcher[dispatchWithPendingActions](this.element, event)
+    } else {
+      target.dispatchEvent(event)
+    }
+  }
+
+  refresh() {
+    this.outletObserver.refresh()
   }
 
   disconnect() {

@@ -1,17 +1,19 @@
+import { Action } from "./action"
 import { Application } from "./application"
 import { Binding } from "./binding"
 import { BindingObserverDelegate } from "./binding_observer"
-import { EventListener } from "./event_listener"
+import { Context } from "./context"
+import { EventListener, pendingBindingsByEvent } from "./event_listener"
 import { nativeActionDescriptors } from "./action_descriptor"
+import { attributeValueContainsToken } from "./selectors"
+import { tokenize } from "./string_helpers"
 
-export const prepareBinding = Symbol()
-export const releasePreparedBinding = Symbol()
+export const dispatchWithPendingActions = Symbol()
 
 export class Dispatcher implements BindingObserverDelegate {
   readonly application: Application
   private eventListenerMaps: Map<EventTarget, Map<string, EventListener>>
   private started: boolean
-  private preparedEventListeners?: WeakSet<EventListener>
 
   constructor(application: Application) {
     this.application = application
@@ -43,13 +45,7 @@ export class Dispatcher implements BindingObserverDelegate {
   // Binding observer delegate
 
   bindingConnected(binding: Binding) {
-    const listener = this.fetchEventListenerForBinding(binding)
-    if (this.preparedEventListeners?.delete(listener) && this.started) {
-      // The first observed binding determines the listener's ordinary registration order.
-      listener.disconnect()
-      listener.connect()
-    }
-    listener.bindingConnected(binding)
+    this.fetchEventListenerForBinding(binding).bindingConnected(binding)
   }
 
   bindingDisconnected(binding: Binding, clearEventListeners = false) {
@@ -57,17 +53,78 @@ export class Dispatcher implements BindingObserverDelegate {
     if (clearEventListeners) this.clearEventListenersForBinding(binding)
   }
 
-  [prepareBinding](binding: Binding) {
-    this.fetchEventListenerForBinding(binding, true).bindingConnected(binding)
+  [dispatchWithPendingActions](element: Element, event: Event) {
+    const actionAttribute = this.application.schema.actionAttribute
+    const descriptors = Element.prototype.getAttribute.call(element, actionAttribute)
+    if (!this.started || !descriptors) {
+      element.dispatchEvent(event)
+      return
+    }
+
+    const listeners = this.eventListenerMaps.get(element)
+    const observedContexts = new Set<Context>()
+    for (const listener of listeners?.values() || []) {
+      for (const binding of listener.bindings) observedContexts.add(binding.context)
+    }
+
+    const groups = new Map<string, Binding[]>()
+    for (const [index, content] of tokenize(descriptors).entries()) {
+      const action = this.parseAction(element, actionAttribute, index, content)
+      if (!action || action.eventTarget !== element || action.eventName !== event.type || action.eventOptions.once) {
+        continue
+      }
+
+      const context = this.ancestorContextForAction(element, action.identifier)
+      if (!context || observedContexts.has(context)) continue
+
+      const key = this.cacheKey(action.eventName, action.eventOptions)
+      const binding = new PendingActionBinding(context, action)
+      const group = groups.get(key)
+      if (group) group.push(binding)
+      else groups.set(key, [binding])
+    }
+
+    // Install each new native listener at the time of dispatch. Keep its bindings specific to this
+    // event so nested dispatches can use their own listener order.
+    const releases: (() => void)[] = []
+    try {
+      for (const [key, bindings] of groups) {
+        const existing = listeners?.get(key)
+        const { eventOptions } = bindings[0]
+        const listener = existing ?? new EventListener(element, event.type, eventOptions)
+        listener[pendingBindingsByEvent] ??= new WeakMap()
+        listener[pendingBindingsByEvent].set(event, bindings)
+
+        releases.push(() => listener[pendingBindingsByEvent]?.delete(event))
+        if (!existing) {
+          const handleEvent = (received: Event) => {
+            if (received === event && this.started) listener.handleEvent(received)
+          }
+          releases.push(() =>
+            EventTarget.prototype.removeEventListener.call(element, event.type, handleEvent, eventOptions)
+          )
+          EventTarget.prototype.addEventListener.call(element, event.type, handleEvent, eventOptions)
+        }
+      }
+      element.dispatchEvent(event)
+    } finally {
+      releases.forEach((release) => release())
+    }
   }
 
-  [releasePreparedBinding](binding: Binding) {
-    const { eventTarget, eventName, eventOptions } = binding
-    const listener = this.eventListenerMaps.get(eventTarget)?.get(this.cacheKey(eventName, eventOptions))
-    if (listener) {
-      listener.bindingDisconnected(binding)
-      // Only remove a native listener that was installed for preparation and never used by an observed action.
-      if (this.preparedEventListeners?.has(listener)) this.clearEventListenersForBinding(binding, listener)
+  private ancestorContextForAction(element: Element, identifier: string) {
+    const selector = attributeValueContainsToken(this.application.schema.controllerAttribute, CSS.escape(identifier))
+    const receiver = Element.prototype.closest.call(element, selector)
+    if (receiver && receiver !== element && Node.prototype.contains.call(this.application.element, receiver)) {
+      return this.application.router.getContextForElementAndIdentifier(receiver, identifier)
+    }
+  }
+
+  private parseAction(element: Element, attributeName: string, index: number, content: string) {
+    try {
+      return Action.forToken({ element, attributeName, index, content }, this.application.schema)
+    } catch {
+      // An invalid descriptor cannot be matched by the action observer either.
     }
   }
 
@@ -77,7 +134,8 @@ export class Dispatcher implements BindingObserverDelegate {
     this.application.handleError(error, `Error ${message}`, detail)
   }
 
-  private clearEventListenersForBinding(binding: Binding, eventListener = this.fetchEventListenerForBinding(binding)) {
+  private clearEventListenersForBinding(binding: Binding) {
+    const eventListener = this.fetchEventListenerForBinding(binding)
     if (!eventListener.hasBindings()) {
       eventListener.disconnect()
       this.removeMappedEventListenerFor(binding)
@@ -93,16 +151,15 @@ export class Dispatcher implements BindingObserverDelegate {
     if (eventListenerMap.size == 0) this.eventListenerMaps.delete(eventTarget)
   }
 
-  private fetchEventListenerForBinding(binding: Binding, prepared = false): EventListener {
+  private fetchEventListenerForBinding(binding: Binding): EventListener {
     const { eventTarget, eventName, eventOptions } = binding
-    return this.fetchEventListener(eventTarget, eventName, eventOptions, prepared)
+    return this.fetchEventListener(eventTarget, eventName, eventOptions)
   }
 
   private fetchEventListener(
     eventTarget: EventTarget,
     eventName: string,
-    eventOptions: AddEventListenerOptions,
-    prepared: boolean
+    eventOptions: AddEventListenerOptions
   ): EventListener {
     const eventListenerMap = this.fetchEventListenerMapForEventTarget(eventTarget)
     const cacheKey = this.cacheKey(eventName, eventOptions)
@@ -110,10 +167,6 @@ export class Dispatcher implements BindingObserverDelegate {
     if (!eventListener) {
       eventListener = this.createEventListener(eventTarget, eventName, eventOptions)
       eventListenerMap.set(cacheKey, eventListener)
-      if (prepared) {
-        this.preparedEventListeners ??= new WeakSet()
-        this.preparedEventListeners.add(eventListener)
-      }
     }
     return eventListener
   }
@@ -151,5 +204,14 @@ export class Dispatcher implements BindingObserverDelegate {
         parts.push(`${eventOptions[key] ? "" : "!"}${key}`)
       })
     return parts.join(":")
+  }
+}
+
+class PendingActionBinding extends Binding {
+  handleEvent(event: Event) {
+    const { application, element, identifier } = this.context
+    if (application.router.getContextForElementAndIdentifier(element, identifier) === this.context) {
+      super.handleEvent(event)
+    }
   }
 }

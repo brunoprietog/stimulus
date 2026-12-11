@@ -4,13 +4,14 @@ import { Definition } from "./definition"
 import { Module } from "./module"
 import { Multimap } from "../multimap"
 import { Scope } from "./scope"
-import { ScopeObserver, ScopeObserverDelegate } from "./scope_observer"
+import { connectObservedScope, ScopeObserver, ScopeObserverDelegate } from "./scope_observer"
 
 export class Router implements ScopeObserverDelegate {
   readonly application: Application
   private scopeObserver: ScopeObserver
   private scopesByIdentifier: Multimap<string, Scope>
   private modulesByIdentifier: Map<string, Module>
+  private readonly loggedUnregisteredIdentifiers = new Set<string>()
 
   constructor(application: Application) {
     this.application = application
@@ -98,10 +99,23 @@ export class Router implements ScopeObserverDelegate {
   }
 
   scopeConnected(scope: Scope) {
-    this.scopesByIdentifier.add(scope.identifier, scope)
-    const module = this.modulesByIdentifier.get(scope.identifier)
+    this.connectScope(scope, false)
+  }
+
+  [connectObservedScope](scope: Scope) {
+    this.connectScope(scope, true)
+  }
+
+  private connectScope(scope: Scope, observed: boolean) {
+    const { identifier, element } = scope
+    this.scopesByIdentifier.add(identifier, scope)
+    const module = this.modulesByIdentifier.get(identifier)
     if (module) {
-      module.connectContextForScope(scope)
+      if (observed) module[connectObservedScope](scope)
+      else module.connectContextForScope(scope)
+    } else if (this.application.debug && !this.loggedUnregisteredIdentifiers.has(identifier)) {
+      this.loggedUnregisteredIdentifiers.add(identifier)
+      this.application.logDebugActivity(identifier, "controller not registered yet", { element })
     }
   }
 

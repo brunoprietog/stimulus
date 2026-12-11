@@ -3,8 +3,7 @@ import { Context } from "./context"
 import { ControllerConstructor } from "./controller"
 import { Definition, blessDefinition } from "./definition"
 import { Scope } from "./scope"
-import { tokenize } from "./string_helpers"
-import { prepareElement } from "../mutation-observers/prepare_element"
+import { connectObservedScope } from "./scope_observer"
 
 export class Module {
   readonly application: Application
@@ -32,12 +31,20 @@ export class Module {
   }
 
   connectContextForScope(scope: Scope) {
-    const existingContext = this.contextsByScope.get(scope)
-    if (!existingContext || this.connectedContextsByElement.get(scope.element) !== existingContext) {
-      this.prepareActionBindings(scope.element)
-      const context = existingContext ?? this.fetchContextForScope(scope)
+    this.connectScope(scope, false)
+  }
+
+  [connectObservedScope](scope: Scope) {
+    this.connectScope(scope, true)
+  }
+
+  private connectScope(scope: Scope, observed: boolean) {
+    const context = this.fetchContextForScope(scope)
+
+    if (this.connectedContextsByElement.get(scope.element) !== context) {
       this.connectedContextsByElement.set(scope.element, context)
-      context.connect()
+      if (observed) context[connectObservedScope]()
+      else context.connect()
     }
   }
 
@@ -51,31 +58,6 @@ export class Module {
 
   getConnectedContextForElement(element: Element): Context | undefined {
     return this.connectedContextsByElement.get(element)
-  }
-
-  private prepareActionBindings(element: Element) {
-    const { element: root, router, schema } = this.application
-    if (!Node.prototype.contains.call(root, element)) return
-
-    // Action observers may run after the controller observer. Prepare the element's local bindings before
-    // initialize() and connect() can dispatch events.
-    const identifiers = new Set<string>()
-    const selector = `[${schema.controllerAttribute}]`
-    let controllerElement = Element.prototype.closest.call(element, selector)
-    while (controllerElement && Node.prototype.contains.call(root, controllerElement)) {
-      const attribute = Element.prototype.getAttribute.call(controllerElement, schema.controllerAttribute)
-      for (const identifier of tokenize(attribute || "")) {
-        // A nearer declaration owns the scope even if its controller has yet to connect.
-        if (!identifiers.has(identifier)) {
-          identifiers.add(identifier)
-          router.getContextForElementAndIdentifier(controllerElement, identifier)?.[prepareElement](element)
-        }
-      }
-
-      if (controllerElement === root) break
-      const parent: Element | null = Reflect.get(Node.prototype, "parentElement", controllerElement)
-      controllerElement = parent && Element.prototype.closest.call(parent, selector)
-    }
   }
 
   private fetchContextForScope(scope: Scope): Context {
