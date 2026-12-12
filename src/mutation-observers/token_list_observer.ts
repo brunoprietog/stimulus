@@ -102,7 +102,7 @@ export class TokenListObserver implements AttributeObserverDelegate {
 
   private readTokensForElement(element: Element): Token[] {
     const attributeName = this.attributeName
-    const tokenString = element.getAttribute(attributeName) || ""
+    const tokenString = Element.prototype.getAttribute.call(element, attributeName) || ""
     return parseTokenString(tokenString, element, attributeName)
   }
 }
