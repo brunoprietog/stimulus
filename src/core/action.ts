@@ -39,9 +39,14 @@ export class Action {
     return `${this.eventName}${eventFilter}${eventTarget}->${this.identifier}#${this.methodName}`
   }
 
-  shouldIgnoreKeyboardEvent(event: KeyboardEvent): boolean {
+  shouldIgnoreKeyboardEvent(event: Event): boolean {
     if (!this.keyFilter) {
       return false
+    }
+
+    // Chrome dispatches a plain Event, not a KeyboardEvent, when the user accepts an autocomplete suggestion
+    if (!(event instanceof KeyboardEvent)) {
+      return true
     }
 
     const filters = this.keyFilter.split("+")
@@ -60,9 +65,19 @@ export class Action {
     }
 
     const mappedKey = this.keyMappings[standardFilter].toLowerCase()
-    const normalizedEventKey = this.normalizedKeyboardEventKey(event, mappedKey)
+    const eventKey = event.key.toLowerCase()
+    if (mappedKey === eventKey) {
+      return false
+    }
 
-    return mappedKey !== normalizedEventKey
+    if (!matchesKeyboardFallback(event, mappedKey)) {
+      return true
+    }
+
+    return Object.getOwnPropertyNames(this.keyMappings).some((filter) => {
+      const value = this.keyMappings[filter]
+      return typeof value === "string" && value.toLowerCase() === eventKey
+    })
   }
 
   shouldIgnoreMouseEvent(event: MouseEvent): boolean {
@@ -105,17 +120,6 @@ export class Action {
 
     return event.metaKey !== meta || event.ctrlKey !== ctrl || event.altKey !== alt || event.shiftKey !== shift
   }
-
-  private normalizedKeyboardEventKey(event: KeyboardEvent, mappedKey: string): string {
-    const eventKey = event.key.toLowerCase()
-
-    if (!shouldUseCodeFallback(event, mappedKey)) {
-      return eventKey
-    }
-
-    const keyFromCode = keyboardEventKeyFromCode(event.code)
-    return keyFromCode || eventKey
-  }
 }
 
 const defaultEventNames: { [tagName: string]: (element: Element) => string } = {
@@ -147,24 +151,61 @@ function typecast(value: any): any {
   }
 }
 
-function shouldUseCodeFallback(event: KeyboardEvent, mappedKey: string): boolean {
-  return !event.isComposing && isPrintableASCIICharacter(mappedKey) && !isPrintableASCIICharacter(event.key)
+interface KeyboardKeyPatterns {
+  nonLatinLetter: RegExp
+  decimalDigit: RegExp
 }
 
-function isPrintableASCIICharacter(value: string): boolean {
-  return value.length === 1 && value >= " " && value <= "~"
+let keyboardKeyPatterns: KeyboardKeyPatterns | null | undefined
+
+function getKeyboardKeyPatterns() {
+  if (keyboardKeyPatterns === undefined) {
+    try {
+      // Build these at runtime so older browsers can continue matching event.key.
+      keyboardKeyPatterns = {
+        nonLatinLetter: new RegExp("^(?![\\p{Script=Latin}\\p{Script=Common}\\p{Script=Inherited}])\\p{Letter}$", "u"),
+        decimalDigit: new RegExp("^\\p{Decimal_Number}$", "u"),
+      }
+    } catch {
+      keyboardKeyPatterns = null
+    }
+  }
+  return keyboardKeyPatterns
 }
 
-function keyboardEventKeyFromCode(code: string): string | null {
-  const keyMatch = code.match(/^Key([A-Z])$/)
-  if (keyMatch) {
-    return keyMatch[1].toLowerCase()
+function matchesKeyboardFallback(event: KeyboardEvent, mappedKey: string) {
+  const { key, code } = event
+  if (
+    !/^[a-z0-9]$/.test(mappedKey) ||
+    (key.length === 1 && key >= " " && key <= "~") ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.altKey ||
+    event.getModifierState("AltGraph")
+  ) {
+    return false
   }
 
-  const digitMatch = code.match(/^Digit([0-9])$/)
-  if (digitMatch) {
-    return digitMatch[1]
+  const patterns = getKeyboardKeyPatterns()
+  if (!patterns) return false
+
+  if (/^[0-9]$/.test(mappedKey)) {
+    return (
+      /^(Digit|Numpad)[0-9]$/.test(code) &&
+      patterns.decimalDigit.test(key) &&
+      decimalDigitValue(key, patterns.decimalDigit) === Number(mappedKey)
+    )
   }
 
-  return null
+  return code === `Key${mappedKey.toUpperCase()}` && patterns.nonLatinLetter.test(key)
+}
+
+function decimalDigitValue(digit: string, decimalDigit: RegExp) {
+  let codePoint = digit.codePointAt(0)!
+  let offset = 0
+  // Unicode decimal digit sets use consecutive code points from zero through nine.
+  while (decimalDigit.test(String.fromCodePoint(--codePoint))) {
+    offset++
+  }
+  return offset % 10
 }
